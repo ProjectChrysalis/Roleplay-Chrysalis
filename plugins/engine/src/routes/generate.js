@@ -5,10 +5,25 @@ import { expandMacros } from "../macros.js";
 import { loadMemories, memoryExtractPrompt, memoryTranscript, mergeMemories, parseMemoriesReply, saveMemories } from "../memories.js";
 import { applyStashVars, llmFailReason, pendingOut } from "../passes.js";
 import { assemble, chatPersona, chatUserName } from "../prompt.js";
+import { renderStructured } from "../structured.js";
 import { continuedSwipeMeta, restoreSwipeThinking, syncSwipeThinking, withPrefill } from "../thinking.js";
 import { esc, uid } from "../util.js";
 import { globalVars, transcriptMacros } from "../variables.js";
 import { cacheWiVectorBatch, embedCap, semanticEmbedWork, setEmbedCap } from "../vectors.js";
+
+// a structured reply commits its shown fields as the message text; the
+// hidden ones ride the message extra
+function replyTextOf(req, reply) {
+  const raw = String(reply.text || "").trim();
+  const spec = req.stash && req.stash.structured;
+  if (!spec) return raw;
+  const r = renderStructured(raw, spec);
+  if (r.fields) reply.structured = r.fields;
+  return r.text.trim();
+}
+// the live stream shows the same fields the commit keeps
+const streamDecodeOf = (a) => (a.structured && a.structured.show.length ? { streamDecode: { fields: a.structured.show, join: a.structured.join } } : {});
+const structuredStash = (a) => (a.structured ? { structured: a.structured } : {});
 
 // send: append user message; solo + group(list/natural) auto-reply.
 // An EMPTY text (a bare "continue" send) generates a reply
@@ -93,6 +108,7 @@ export function sendRoute(c) {
         ...(a.promptFormat ? { promptFormat: a.promptFormat } : {}),
         ...(a.assistantPrefill ? { assistantPrefill: a.assistantPrefill } : {}),
         ...(a.cache ? { cache: a.cache } : {}),
+        ...streamDecodeOf(a),
         wantsTools: true,
         stream: { chatId: id, name: speaker ? speaker.name : "", speakerId: speaker ? speaker.id : null },
       });
@@ -110,7 +126,7 @@ export function sendRoute(c) {
         }
       }
       markGenerating();
-      return pendingOut(meta, { presetName: a.presetName, ...(a.trimmed ? { trimmed: a.trimmed } : {}), ...(plan ? { plan } : {}) });
+      return pendingOut(meta, { presetName: a.presetName, ...(a.trimmed ? { trimmed: a.trimmed } : {}), ...(plan ? { plan } : {}), ...structuredStash(a) });
     }
     // PASS B: commit
     // A failed model call must not eat the user's turn: the user message is
@@ -127,7 +143,7 @@ export function sendRoute(c) {
     }
     if (userMsg && !chat.msgs.findLast((m) => m.id === userMsg.id)) chat.msgs.push(userMsg);
     let speaker = members[0] || null;
-    let replyText = String(reply.text || "").trim();
+    let replyText = replyTextOf(req, reply);
     const plan = group && req.stash && Array.isArray(req.stash.plan) ? req.stash.plan : null;
     if (group) speaker = (plan && members.find((m) => m.id === plan[0])) || null;
     if (!speaker) return err(400, "chat has no participating characters");
@@ -139,7 +155,7 @@ export function sendRoute(c) {
     const charMsg = {
       id: typeof b.replyMessageId === "string" && b.replyMessageId ? b.replyMessageId : uid(), name: speaker.name, charId: speaker.id, role: "char",
       text: replyText, at: Date.now(), swipes: [replyText], swipe: 0,
-      extra: { ...generationPreset(), model: reply.model, usage: genUsage(reply), genMs: reply.genTimeMs ?? 0, params: reply.requestParams ?? undefined, swipeMeta: [swipeMetaEntry(reply)], ...toolX(reply), ...(reply.reasoning ? { reasoning: reply.reasoning } : {}), ...(reply.reasoningTimeMs ? { reasoningMs: reply.reasoningTimeMs } : {}) },
+      extra: { ...generationPreset(), model: reply.model, usage: genUsage(reply), genMs: reply.genTimeMs ?? 0, params: reply.requestParams ?? undefined, swipeMeta: [swipeMetaEntry(reply)], ...toolX(reply), ...(reply.reasoning ? { reasoning: reply.reasoning } : {}), ...(reply.reasoningTimeMs ? { reasoningMs: reply.reasoningTimeMs } : {}), ...(reply.structured ? { structured: reply.structured } : {}) },
     };
     chat.msgs.push(charMsg);
     applyStashVars(req, meta);
@@ -192,20 +208,21 @@ export function nextSpeakerRoute(c) {
         ...(a.promptFormat ? { promptFormat: a.promptFormat } : {}),
         ...(a.assistantPrefill ? { assistantPrefill: a.assistantPrefill } : {}),
         ...(a.cache ? { cache: a.cache } : {}),
+        ...streamDecodeOf(a),
         wantsTools: true,
         stream: { chatId: id, name: speaker.name, speakerId: speaker.id },
       });
       markGenerating();
-      return pendingOut(meta, { presetName: a.presetName, ...(a.trimmed ? { trimmed: a.trimmed } : {}) });
+      return pendingOut(meta, { presetName: a.presetName, ...(a.trimmed ? { trimmed: a.trimmed } : {}), ...structuredStash(a) });
     }
     if (reply.model === "error") return err(503, llmFailReason(reply));
-    let replyText = withPrefill(String(reply.text || "").trim(), reply, readJson("presets/" + (meta.presetId || "default") + ".json", null));
+    let replyText = withPrefill(replyTextOf(req, reply), reply, readJson("presets/" + (meta.presetId || "default") + ".json", null));
     replyText = onSave(replyText, "ai_output", speaker);
     if (reply.reasoning) reply.reasoning = onSave(reply.reasoning, "reasoning", speaker);
     const charMsg = {
       id: typeof b.replyMessageId === "string" && b.replyMessageId ? b.replyMessageId : uid(), name: speaker.name, charId: speaker.id, role: "char",
       text: replyText, at: Date.now(), swipes: [replyText], swipe: 0,
-      extra: { ...generationPreset(), model: reply.model, usage: genUsage(reply), genMs: reply.genTimeMs ?? 0, params: reply.requestParams ?? undefined, swipeMeta: [swipeMetaEntry(reply)], ...toolX(reply), ...(reply.reasoning ? { reasoning: reply.reasoning } : {}), ...(reply.reasoningTimeMs ? { reasoningMs: reply.reasoningTimeMs } : {}) },
+      extra: { ...generationPreset(), model: reply.model, usage: genUsage(reply), genMs: reply.genTimeMs ?? 0, params: reply.requestParams ?? undefined, swipeMeta: [swipeMetaEntry(reply)], ...toolX(reply), ...(reply.reasoning ? { reasoning: reply.reasoning } : {}), ...(reply.reasoningTimeMs ? { reasoningMs: reply.reasoningTimeMs } : {}), ...(reply.structured ? { structured: reply.structured } : {}) },
     };
     chat.msgs.push(charMsg);
     applyStashVars(req, meta);
@@ -266,20 +283,21 @@ export function swipeRoute(c) {
         ...(a.promptFormat ? { promptFormat: a.promptFormat } : {}),
         ...(a.assistantPrefill ? { assistantPrefill: a.assistantPrefill } : {}),
         ...(a.cache ? { cache: a.cache } : {}),
+        ...streamDecodeOf(a),
         wantsTools: true,
         stream: { chatId: id, name: msg.name, speakerId: msg.charId },
       });
       markGenerating();
-      return pendingOut(meta, { presetName: a.presetName });
+      return pendingOut(meta, { presetName: a.presetName, ...structuredStash(a) });
     }
     if (reply.model === "error") return err(503, llmFailReason(reply));
     const swipePreset = readJson("presets/" + (meta.presetId || "default") + ".json", null);
-    let fresh = withPrefill(stripEchoedName(String(reply.text || "").trim(), swipePreset, !!group, msg.name), reply, swipePreset);
+    let fresh = withPrefill(stripEchoedName(replyTextOf(req, reply), swipePreset, !!group, msg.name), reply, swipePreset);
     fresh = onSave(fresh, "ai_output", speaker);
     if (reply.reasoning) reply.reasoning = onSave(reply.reasoning, "reasoning", speaker);
     const previousMeta = syncSwipeThinking(msg, false).extra.swipeMeta;
     swipes.push(fresh);
-    chat.msgs[idx] = { ...msg, text: fresh, swipe: swipes.length - 1, swipes, translation: undefined, extra: pushSwipeMeta({ swipeMeta: previousMeta, ...generationPreset(), model: reply.model, usage: genUsage(reply), genMs: reply.genTimeMs ?? 0, params: reply.requestParams ?? undefined, ...toolX(reply), ...(reply.reasoning ? { reasoning: reply.reasoning } : {}), ...(reply.reasoningTimeMs ? { reasoningMs: reply.reasoningTimeMs } : {}) }, swipes.length, swipeMetaEntry(reply)) };
+    chat.msgs[idx] = { ...msg, text: fresh, swipe: swipes.length - 1, swipes, translation: undefined, extra: pushSwipeMeta({ swipeMeta: previousMeta, ...generationPreset(), model: reply.model, usage: genUsage(reply), genMs: reply.genTimeMs ?? 0, params: reply.requestParams ?? undefined, ...toolX(reply), ...(reply.reasoning ? { reasoning: reply.reasoning } : {}), ...(reply.reasoningTimeMs ? { reasoningMs: reply.reasoningTimeMs } : {}), structured: reply.structured }, swipes.length, swipeMetaEntry(reply)) };
     applyStashVars(req, meta);
     saveChat(fsx, id, touch({ ...meta, tainted: true }), chat.msgs);
     return ok({ message: chat.msgs[idx], swipe: swipes.length - 1, count: swipes.length });
@@ -390,11 +408,12 @@ export function continueRoute(c) {
         ...(a.promptFormat ? { promptFormat: a.promptFormat } : {}),
         ...(a.assistantPrefill ? { assistantPrefill: a.assistantPrefill } : {}),
         ...(a.cache ? { cache: a.cache } : {}),
+        ...streamDecodeOf(a),
         wantsTools: true,
         stream: { chatId: id, name: msg.name, speakerId: msg.charId },
       });
       markGenerating();
-      return pendingOut(meta, { presetName: a.presetName });
+      return pendingOut(meta, { presetName: a.presetName, ...structuredStash(a) });
     }
     if (reply.model === "error") return err(503, llmFailReason(reply));
     const extra = onSave(String(reply.text || "").trim(), "ai_output", speaker);

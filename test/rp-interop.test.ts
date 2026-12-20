@@ -303,3 +303,60 @@ describe('regex folders', () => {
     expect(regexImport(exported)).toEqual(script);
   });
 });
+
+describe("reply schema", () => {
+  const schemaPreset = () => portablePreset({
+    json_schema: { name: "rp", value: { type: "object", properties: { reply: { type: "string" } } }, show: ["reply"] },
+    prompts: [
+      { identifier: "main", name: "Main Prompt", role: "system", marker: true, content: "Be vivid." },
+      { identifier: "chatHistory", name: "Chat History", role: "system", marker: true },
+      { identifier: "auth-1", name: "Author Note", role: "system", content: "AUTHOR-MARK", json_schema: { properties: { mood: { type: "string", enum: ["calm"] } } } },
+    ],
+  });
+
+  it("imports and exports the schema and the per-section fields", () => {
+    const p = presetImport(schemaPreset(), "S")!;
+    expect(p.jsonSchema).toMatchObject({ name: "rp", show: ["reply"] });
+    expect(p.engineExtras?.json_schema).toBeUndefined();
+    expect(p.sections.find((s) => s.name === "Author Note")?.jsonSchema).toEqual({ properties: { mood: { type: "string", enum: ["calm"] } } });
+    const out = presetExport(p) as { json_schema?: unknown; prompts: { name: string; json_schema?: unknown }[] };
+    expect(out.json_schema).toEqual(p.jsonSchema);
+    expect(out.prompts.find((x) => x.name === "Author Note")?.json_schema).toEqual({ properties: { mood: { type: "string", enum: ["calm"] } } });
+    // a bare schema object becomes the base
+    expect(presetImport(portablePreset({ json_schema: { type: "object", properties: { a: { type: "string" } } } }), "B")!.jsonSchema)
+      .toEqual({ value: { type: "object", properties: { a: { type: "string" } } } });
+  });
+
+  it("edits fields: add, rename, reorder, show, remove", async () => {
+    const S = await import("../src/lib/preset-schema.js");
+    let p = presetImport(schemaPreset(), "S")!;
+    const apply = (patch: Partial<Preset> | null) => { expect(patch).not.toBeNull(); p = { ...p, ...patch }; };
+    const note = p.sections.find((s) => s.name === "Author Note")!;
+    expect(S.fieldNames(p)).toEqual(["reply", "mood"]);
+    apply(S.addField(p, "think", S.BASE));
+    expect(S.fieldNames(p)).toEqual(["reply", "mood", "think"]);
+    expect(S.showList(p)).toEqual(["reply", "think"]);
+    apply(S.moveField(p, "think", -1));
+    apply(S.moveField(p, "think", -1));
+    expect(S.fieldNames(p)).toEqual(["think", "reply", "mood"]);
+    expect(S.showList(p)).toEqual(["think", "reply"]); // shown fields keep write order
+    apply(S.toggleShown(p, "think"));
+    expect(S.showList(p)).toEqual(["reply"]);
+    expect(S.addField(p, "mood", note.id)).toBeNull(); // already there
+    expect(S.renameField(p, "mood", "reply")).toBeNull(); // taken
+    apply(S.renameField(p, "mood", "feeling"));
+    expect(p.sections.find((s) => s.id === note.id)?.jsonSchema).toEqual({ properties: { feeling: { type: "string", enum: ["calm"] } } });
+    // a section can redefine a base field while it is on
+    apply(S.addField(p, "reply", note.id));
+    expect(S.fieldRows(p).find((r) => r.name === "reply")?.sources.map((s) => s.id)).toEqual([S.BASE, note.id]);
+    const schema = S.effectiveSchema(p) as { properties: Record<string, unknown>; required: string[] };
+    expect(schema.required).toEqual(["think", "reply", "feeling"]);
+    // with the section off its fields drop out
+    const off = { ...p, sections: p.sections.map((s) => (s.id === note.id ? { ...s, enabled: false } : s)) };
+    expect((S.effectiveSchema(off) as { required: string[] }).required).toEqual(["think", "reply"]);
+    apply(S.setFieldDef(p, "feeling", note.id, null));
+    apply(S.setFieldDef(p, "reply", note.id, null));
+    expect(p.sections.find((s) => s.id === note.id)?.jsonSchema).toBeUndefined();
+    expect(p.jsonSchema?.order).toEqual(["think", "reply"]);
+  });
+});

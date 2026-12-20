@@ -1,5 +1,6 @@
 import { chatPersonaId } from "./chat-files.js";
 import { searchDatabank } from "./databank.js";
+import { activeSchema } from "./structured.js";
 import { expandMacros, macroCard } from "./macros.js";
 import { loadMemories, recallMemories } from "./memories.js";
 import { defaultPresetId } from "./presets.js";
@@ -277,6 +278,8 @@ export function assemble(fsx, meta, msgs, speaker, pendingUserText, opts) {
   // rows collect first so CONSECUTIVE same-group sections can merge into one
   // wrapped block; at-depth (absolute) sections never group
   const rows = [];
+  // sections that passed every gate: their schema fields join this reply
+  const activeIds = [];
   for (const { p, enabled } of orderedPrompts(preset)) {
     if (!enabled) continue;
     if (p.marker && p.identifier === "chatHistory") { sawHistory = true; continue; }
@@ -286,6 +289,7 @@ export function assemble(fsx, meta, msgs, speaker, pendingUserText, opts) {
     // absent/empty = always) — the engine maps its ops onto those types
     const trig = bagSec && Array.isArray(bagSec.injectionTriggers) && bagSec.injectionTriggers.length ? bagSec.injectionTriggers : null;
     if (trig && genTypes && !genTypes.some((g) => trig.includes(g))) continue;
+    activeIds.push(p.identifier);
     let raw;
     if (p.marker && p.identifier === "main") {
       // main prompt: the character card's system_prompt wins; the preset's own
@@ -616,6 +620,10 @@ export function assemble(fsx, meta, msgs, speaker, pendingUserText, opts) {
   const verb = preset && preset.studio && typeof preset.studio.verbosity === "string"
     && ["low", "medium", "high"].includes(preset.studio.verbosity) ? preset.studio.verbosity : null;
   if (verb) params.verbosity = verb;
+  // structured reply: only fresh replies answer in the schema; continue,
+  // impersonate and quiet passes write plain text
+  const structured = genTypes.includes("normal") || genTypes.includes("swipe") ? activeSchema(preset, activeIds) : null;
+  if (structured) params.response_format = structured.responseFormat;
   // Anthropic prompt caching: the kernel caches by default; the preset can
   // opt out, or pin the history breakpoint a fixed number of role runs back
   // (plus one two runs deeper) so an unchanging prefix stays cached while
@@ -651,6 +659,7 @@ export function assemble(fsx, meta, msgs, speaker, pendingUserText, opts) {
     ...(presetThinkTags(preset) ? { reasoningTags: presetThinkTags(preset) } : {}),
     ...(preset && typeof preset.thinkingBudget === "number" && preset.thinkingBudget > 0 ? { thinkingBudget: preset.thinkingBudget } : {}),
     ...promptFormatOf(preset),
+    ...(structured ? { structured: { show: structured.show, join: structured.join } } : {}),
     presetName: preset && preset.name ? preset.name : "default",
     trimmed,
   };

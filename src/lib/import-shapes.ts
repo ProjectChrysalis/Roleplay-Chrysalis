@@ -1,11 +1,22 @@
 // ── Portable preset/regex JSON shapes shared across roleplay frontends
 // (community data formats, no external code). Pure: no browser APIs, so the
 // engine-side test suite typechecks this module directly.
-import type { Preset, PromptSection, RegexScript } from './types.js'
+import type { Preset, PresetJsonSchema, PromptSection, RegexScript } from './types.js'
 import { uid } from './tokens.js'
 import { buildDefaultPreset } from './seed.js'
 
 // ─── Presets ───
+export function isRecord(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v)
+}
+/** A stored `json_schema` in editor form: the wrapped shape as is, a bare
+ *  schema object wrapped as the base. */
+export function presetJsonSchemaOf(raw: unknown): PresetJsonSchema | undefined {
+  if (!isRecord(raw)) return undefined
+  if (isRecord(raw.value)) return raw as PresetJsonSchema
+  return isRecord(raw.properties) ? { value: raw as PresetJsonSchema['value'] } : undefined
+}
+
 // chat-completion preset shape: prompts[] + prompt_order[]
 interface WirePrompt {
   name: string
@@ -20,10 +31,14 @@ interface WirePrompt {
   forbid_overrides?: boolean
   /** generation types this prompt fires on; absent/empty = always */
   injection_trigger?: string[]
+  /** reply fields this prompt adds while it is active */
+  json_schema?: { properties?: Record<string, Record<string, unknown>> }
 }
 interface WirePromptOrderEntry { identifier: string; enabled: boolean }
 interface WirePresetJson {
   prompts: WirePrompt[]
+  /** structured reply settings: base schema, field order, shown fields */
+  json_schema?: unknown
   /** regex scripts that travel with the preset and run only while it is active */
   extensions?: { regex_scripts?: unknown[]; [k: string]: unknown }
   prompt_order: { character_id: number; order: WirePromptOrderEntry[] }[]
@@ -110,6 +125,7 @@ export function presetExport(preset: Preset, scripts: RegexScript[] = []): WireP
       injection_depth: s.depth,
       injection_order: s.order,
       forbid_overrides: s.forbidOverrides,
+      ...(s.jsonSchema ? { json_schema: s.jsonSchema } : {}),
     })),
     prompt_order: [{
       character_id: 100001,
@@ -152,6 +168,7 @@ export function presetExport(preset: Preset, scripts: RegexScript[] = []): WireP
       ? { reasoning_effort: REASONING_EFFORT[preset.samplers.reasoning.effort] }
       : {}),
     ...preset.extendedSamplers,
+    ...(preset.jsonSchema ? { json_schema: preset.jsonSchema } : {}),
   }
 }
 
@@ -209,6 +226,9 @@ export function presetImport(json: unknown, name: string): Preset | null {
       injectionTriggers: triggers.length ? [...triggers] : [...TRIGGERS],
       forbidOverrides: !!p.forbid_overrides,
       groupId: null,
+      ...(p.json_schema && typeof p.json_schema === 'object' && p.json_schema.properties && typeof p.json_schema.properties === 'object'
+        ? { jsonSchema: { properties: p.json_schema.properties } }
+        : {}),
     })
     i++
   }
@@ -232,7 +252,8 @@ export function presetImport(json: unknown, name: string): Preset | null {
   if (typeof d.negative_prompt === 'string' && d.negative_prompt.trim()) extended.negative_prompt = d.negative_prompt
   return {
     ...base,
-    engineExtras: { ...d },
+    engineExtras: Object.fromEntries(Object.entries(d).filter(([k]) => k !== 'json_schema')),
+    jsonSchema: presetJsonSchemaOf(d.json_schema),
     library: [],
     groups: [],
     variables: [],

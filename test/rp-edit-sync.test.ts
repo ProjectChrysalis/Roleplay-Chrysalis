@@ -506,3 +506,25 @@ test('rapid preset switches save the last selection and preserve chat locks', as
   expect(chatPresetId(useApp.getState(), { presetId: 'beta', presetLocked: true })).toBe('beta')
   expect(chatPresetId(useApp.getState(), { presetId: 'deleted', presetLocked: true })).toBe('alpha')
 })
+
+test('a reply schema survives load and save as the one portable copy', () => {
+  const schema = { name: 'rp', value: { type: 'object', properties: { reply: { type: 'string' } } }, order: ['warmup', 'reply'], show: ['reply'], join: '\n\n' }
+  const wire = presetToEngine(buildDefaultPreset())
+  const first = wire.prompts![0]!
+  const stored = { ...wire, json_schema: schema, prompts: wire.prompts!.map((p) => (p === first ? { ...p, json_schema: { properties: { warmup: { type: 'string' } } } } : p)) }
+  const preset = enginePresetToUI(stored, 'test')
+  expect(preset.jsonSchema).toEqual(schema)
+  expect(preset.engineExtras?.json_schema).toBeUndefined()
+  expect(preset.sections.find((s) => s.id === first.identifier)?.jsonSchema).toEqual({ properties: { warmup: { type: 'string' } } })
+  const saved = presetToEngine(preset)
+  expect(saved.json_schema).toEqual(schema)
+  expect(saved.prompts!.find((p) => p.identifier === first.identifier)?.json_schema).toEqual({ properties: { warmup: { type: 'string' } } })
+  // the editor bag never holds a second copy
+  const studio = saved.studio as { jsonSchema?: unknown; sections: { jsonSchema?: unknown }[] }
+  expect(studio.jsonSchema).toBeUndefined()
+  expect(studio.sections.some((s) => s.jsonSchema)).toBe(false)
+  // switching it off removes both copies from the saved file
+  const off = presetToEngine({ ...preset, jsonSchema: undefined, sections: preset.sections.map(({ jsonSchema: _j, ...s }) => s) })
+  expect(off.json_schema).toBeUndefined()
+  expect(off.prompts!.some((p) => p.json_schema)).toBe(false)
+})

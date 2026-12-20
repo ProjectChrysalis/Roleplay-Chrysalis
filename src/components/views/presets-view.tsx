@@ -29,6 +29,7 @@ import { LibraryFolderTree } from '@/components/shell/library-folder-tree'
 import { RegexImportChoice } from '@/components/regex/import-choice-dialog'
 import { PresetDiffDialog } from '@/components/presets/preset-diff-dialog'
 import { ShapingPanel } from '@/components/presets/shaping-panel'
+import { SchemaPanel } from '@/components/presets/schema-panel'
 import { PromptPeekDialog } from '@/components/chat/prompt-peek-dialog'
 
 const toast = createToast('presets')
@@ -279,6 +280,7 @@ export function PresetsView() {
                 <TabsTrigger value="prompts" className="flex-none px-2.5 text-xs">Prompt manager</TabsTrigger>
                 <TabsTrigger value="samplers" className="flex-none px-2.5 text-xs">Samplers</TabsTrigger>
                 <TabsTrigger value="shaping" className="flex-none px-2.5 text-xs">Shaping</TabsTrigger>
+                <TabsTrigger value="schema" className="flex-none px-2.5 text-xs">Schema</TabsTrigger>
                 <TabsTrigger value="utility" className="flex-none px-2.5 text-xs">Utility prompts</TabsTrigger>
                 <TabsTrigger value="variables" className="flex-none px-2.5 text-xs">Variables</TabsTrigger>
               </TabsList>
@@ -301,6 +303,9 @@ export function PresetsView() {
                 </TabsContent>
                 <TabsContent value="shaping">
                   <ShapingPanel preset={preset} />
+                </TabsContent>
+                <TabsContent value="schema">
+                  <SchemaPanel preset={preset} />
                 </TabsContent>
                 <TabsContent value="utility" className="mx-auto flex max-w-2xl flex-col gap-3">
                   {(Object.entries(preset.utilityPrompts) as [keyof Preset['utilityPrompts'], string][]).map(([key, val]) => (

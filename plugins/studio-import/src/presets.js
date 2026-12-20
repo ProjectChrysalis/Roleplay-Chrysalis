@@ -53,6 +53,8 @@ export function restorePreset(raw, fallbackName) {
   return { ...rest, name, studio };
 }
 
+const isPlainObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+
 export function normalizePreset(raw, fallbackName) {
   if (!raw || typeof raw !== "object") return null;
   const label = typeof raw.name === "string" && raw.name.trim() ? raw.name
@@ -71,6 +73,8 @@ export function normalizePreset(raw, fallbackName) {
   for (const k of SAMPLER_NUM_KEYS) if (num(k) != null) preset[k] = raw[k];
   for (const k of SAMPLER_STR_KEYS) if (typeof raw[k] === "string" && raw[k].trim()) preset[k] = raw[k];
   for (const k of SAMPLER_BOOL_KEYS) if (raw[k] === true || raw[k] === false) preset[k] = raw[k];
+  // the reply schema (base fields + how the answer shows) rides as written
+  if (isPlainObject(raw.json_schema)) preset.json_schema = raw.json_schema;
 
   // behavior + utility prompts map onto the studio bag; blank strings are
   // "off" in our schema, so empty sources just don't set them
@@ -128,6 +132,8 @@ export function normalizePreset(raw, fallbackName) {
         ...(typeof p.content === "string" && p.content.trim() ? { content: p.content } : {}),
         ...(absolute(p) && typeof p.injection_depth === "number" ? { injection_position: "absolute", injection_depth: p.injection_depth } : {}),
         ...(Array.isArray(p.injection_trigger) && p.injection_trigger.length ? { injection_trigger: p.injection_trigger } : {}),
+        // schema fields this section adds while it is active
+        ...(isPlainObject(p.json_schema) ? { json_schema: p.json_schema } : {}),
       }));
     preset.prompt_order = Array.isArray(raw.prompt_order)
       ? raw.prompt_order

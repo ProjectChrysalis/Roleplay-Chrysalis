@@ -264,6 +264,31 @@ export interface PromptSection {
    * "varName==value", "varName!=value". Blank = always render.
    */
   condition?: string | null
+  /** Reply fields this section adds, or base fields it replaces, while it
+   *  is active (stored as the prompt's `json_schema`). */
+  jsonSchema?: SectionJsonSchema
+}
+
+/** One field of a structured reply: a JSON schema property. */
+export type SchemaField = Record<string, unknown>
+
+export interface SectionJsonSchema {
+  properties: Record<string, SchemaField>
+}
+
+/** Structured reply settings (stored as the preset's top-level `json_schema`). */
+export interface PresetJsonSchema {
+  name?: string
+  description?: string
+  strict?: boolean
+  /** The base schema: `{ type: "object", properties }`. */
+  value: { type?: string; properties?: Record<string, SchemaField>; [k: string]: unknown }
+  /** Field order the model writes in. */
+  order?: string[]
+  /** Fields the reader sees, joined with `join`. */
+  show?: string[]
+  join?: string
+  [k: string]: unknown
 }
 
 export interface SectionGroup {
@@ -314,6 +339,8 @@ export interface SamplerSettings {
 
 export interface Preset {
   engineExtras?: Record<string, unknown>
+  /** Structured replies; absent = plain text replies. */
+  jsonSchema?: PresetJsonSchema
   id: ID
   name: string
   readOnly: boolean

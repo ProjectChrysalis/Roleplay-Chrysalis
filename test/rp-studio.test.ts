@@ -4571,3 +4571,115 @@ describe("rp studio: case-sensitive archive media", () => {
     expect(message.attachments.map((a: { url: string }) => a.url)).toEqual(["/red.png", "/blue.png"]);
   });
 });
+
+describe("structured replies", () => {
+  const structuredUrl = new URL("../plugins/engine/src/structured.js", import.meta.url).href;
+  type Structured = {
+    activeSchema: (preset: unknown, ids: string[]) => { responseFormat: { json_schema: { name: string; strict: boolean; schema: { properties: Record<string, { enum?: string[] }>; required: string[]; additionalProperties: boolean } } }; show: string[]; join: string } | null;
+    renderStructured: (text: string, spec: { show: string[]; join: string }) => { text: string; fields: Record<string, unknown> | null };
+    fixBytePieces: (text: string) => string;
+  };
+  const schemaPreset = (nsfwOn: boolean) => ({
+    id: "default", name: "Schema", temperature: 0.8, openai_max_tokens: 512,
+    json_schema: {
+      name: "rp_reply",
+      value: {
+        type: "object",
+        properties: {
+          think: { type: "string", enum: ["calm"] },
+          scene: { type: "string", enum: ["everyday"] },
+          reply: { type: "string" },
+          choices: { type: "string" },
+        },
+      },
+      order: ["think", "warmup", "scene", "reply", "choices"],
+      show: ["reply", "choices"],
+      join: "\n\n",
+    },
+    prompts: [
+      { identifier: "main", name: "Main", role: "system", content: "Write the scene." },
+      { identifier: "chatHistory", name: "Chat", marker: true, role: "system" },
+      {
+        identifier: "nsfw", name: "NSFW", role: "user", content: "Adult rules.", injection_position: "absolute", injection_depth: 0,
+        json_schema: { properties: { warmup: { type: "string" }, scene: { type: "string", enum: ["everyday", "sexual"] } } },
+      },
+    ],
+    prompt_order: [{ character_id: 100001, order: [{ identifier: "main", enabled: true }, { identifier: "chatHistory", enabled: true }, { identifier: "nsfw", enabled: nsfwOn }] }],
+  });
+
+  it("builds the schema from the base and the sections that are on", async () => {
+    const { activeSchema } = (await import(structuredUrl)) as Structured;
+    const on = activeSchema(schemaPreset(true), ["main", "nsfw"])!;
+    expect(Object.keys(on.responseFormat.json_schema.schema.properties)).toEqual(["think", "warmup", "scene", "reply", "choices"]);
+    expect(on.responseFormat.json_schema.schema.properties.scene!.enum).toEqual(["everyday", "sexual"]);
+    expect(on.responseFormat.json_schema.schema.required).toEqual(["think", "warmup", "scene", "reply", "choices"]);
+    expect(on.responseFormat.json_schema.schema.additionalProperties).toBe(false);
+    expect(on.responseFormat.json_schema).toMatchObject({ name: "rp_reply", strict: true });
+    expect(on).toMatchObject({ show: ["reply", "choices"], join: "\n\n" });
+    const off = activeSchema(schemaPreset(false), ["main"])!;
+    expect(Object.keys(off.responseFormat.json_schema.schema.properties)).toEqual(["think", "scene", "reply", "choices"]);
+    expect(off.responseFormat.json_schema.schema.properties.scene!.enum).toEqual(["everyday"]);
+    // a bare schema object works too; every string field shows
+    const bare = activeSchema({ json_schema: { type: "object", properties: { a: { type: "string" }, n: { type: "number" } } } }, [])!;
+    expect(bare.show).toEqual(["a"]);
+    expect(activeSchema({ prompts: [] }, [])).toBeNull();
+  });
+
+  it("shows the chosen fields, keeps the rest, and repairs byte pieces", async () => {
+    const { renderStructured, fixBytePieces } = (await import(structuredUrl)) as Structured;
+    const spec = { show: ["reply", "choices"], join: "\n\n" };
+    const full = renderStructured(JSON.stringify({ think: "calm", warmup: "w", reply: "Hello.", choices: "1. a" }), spec);
+    expect(full).toEqual({ text: "Hello.\n\n1. a", fields: { think: "calm", warmup: "w" } });
+    // cut off mid-field: what arrived still shows
+    expect(renderStructured('{"think":"calm","reply":"Half a sent', spec).text).toBe("Half a sent");
+    // not JSON at all: shown as written
+    expect(renderStructured("Plain prose.", spec)).toEqual({ text: "Plain prose.", fields: null });
+    expect(fixBytePieces("[ĠðŁķ°️ Time ]")).toBe("[ 🕰️ Time ]");
+    expect(fixBytePieces("café naïve Zoë “quoted” — dash")).toBe("café naïve Zoë “quoted” — dash");
+  });
+
+  it("asks for the schema, streams the shown fields, commits them as the reply", async () => {
+    fs.writeFileSync(path.join(root, "presets", "default.json"), JSON.stringify(schemaPreset(true)));
+    const wire = JSON.stringify({ think: "calm", warmup: "w", scene: "everyday", reply: "She smiles.", choices: "1. Wave" });
+    const m = mockHost({ text: wire });
+    const created = await drive(engineUrl, { method: "POST", path: "/chats", body: { characterId: "aria" } }, m);
+    const id = (created.json.meta as { id: string }).id;
+    const r = await drive(engineUrl, { method: "POST", path: `/chats/${id}/send`, body: { text: "Hi", model: "mock/model" } }, m);
+    const req = m.requests[0]!.req as { presetParams: { params: { response_format: { json_schema: { schema: { properties: Record<string, unknown> } } } } }; streamDecode: unknown; messages: { role: string; content: string }[] };
+    expect(Object.keys(req.presetParams.params.response_format.json_schema.schema.properties)).toEqual(["think", "warmup", "scene", "reply", "choices"]);
+    expect(req.streamDecode).toEqual({ fields: ["reply", "choices"], join: "\n\n" });
+    expect(req.messages.at(-1)!.content).toContain("Adult rules.");
+    const reply = r.json.reply as EngineMessage & { extra: { structured?: Record<string, unknown> } };
+    expect(reply.text).toBe("She smiles.\n\n1. Wave");
+    expect(reply.extra.structured).toEqual({ think: "calm", warmup: "w", scene: "everyday" });
+    // a swipe answers in the schema too and keeps its own hidden fields
+    const swiped = await drive(engineUrl, { method: "POST", path: `/chats/${id}/swipe`, body: { dir: 1 } }, m);
+    expect((swiped.json.message as EngineMessage).text).toBe("She smiles.\n\n1. Wave");
+    expect((m.requests[1]!.req as { streamDecode?: unknown }).streamDecode).toEqual({ fields: ["reply", "choices"], join: "\n\n" });
+    // continue writes plain text: no schema, no decoding
+    await drive(engineUrl, { method: "POST", path: `/chats/${id}/continue`, body: {} }, m);
+    const cont = m.requests[2]!.req as { presetParams?: { params?: Record<string, unknown> }; streamDecode?: unknown };
+    expect(cont.presetParams?.params?.response_format).toBeUndefined();
+    expect(cont.streamDecode).toBeUndefined();
+  }, 30_000);
+
+  it("drops a section's fields while the section is off", async () => {
+    fs.writeFileSync(path.join(root, "presets", "default.json"), JSON.stringify(schemaPreset(false)));
+    const m = mockHost({ text: JSON.stringify({ think: "calm", scene: "everyday", reply: "Hello.", choices: "1. a" }) });
+    const created = await drive(engineUrl, { method: "POST", path: "/chats", body: { characterId: "aria" } }, m);
+    const id = (created.json.meta as { id: string }).id;
+    await drive(engineUrl, { method: "POST", path: `/chats/${id}/send`, body: { text: "Hi", model: "mock/model" } }, m);
+    const req = m.requests[0]!.req as { presetParams: { params: { response_format: { json_schema: { schema: { properties: Record<string, unknown> } } } } }; messages: { content: string }[] };
+    expect(Object.keys(req.presetParams.params.response_format.json_schema.schema.properties)).toEqual(["think", "scene", "reply", "choices"]);
+    expect(req.messages.some((x) => x.content.includes("Adult rules."))).toBe(false);
+  }, 30_000);
+
+  it("preset import keeps the schema and the per-section fields", async () => {
+    const m = mockHost();
+    const { id: _id, ...raw } = schemaPreset(true);
+    const r = await drive(stUrl, { method: "POST", path: "/import/batch", body: { presets: [raw] } }, m);
+    const preset = JSON.parse(fs.readFileSync(path.join(root, "presets", `${(r.json.presets as string[])[0]}.json`), "utf8"));
+    expect(preset.json_schema).toEqual(raw.json_schema);
+    expect(preset.prompts.find((p: { identifier: string }) => p.identifier === "nsfw").json_schema).toEqual(raw.prompts[2]!.json_schema);
+  }, 30_000);
+});

@@ -113,6 +113,29 @@ legacy fallback when that selection is missing. Chat `presetId` applies when
   sections; `variables` holds preset variables; `condition` gates a section.
   Consult `PromptSection`, `SectionGroup`, and `PromptVariable` for exact types.
 
+### Structured replies
+
+- Top-level `json_schema`: `{name, description?, strict?, value, order?, show?,
+  join?}`. `value` is the base JSON schema (`type:"object"`, `properties`).
+  A bare schema object is accepted as `value` with defaults.
+- A prompt's own `json_schema: {properties}` adds or replaces fields only while
+  that section is active (enabled, condition passes, trigger matches). A later
+  active section wins a shared field name.
+- The request schema lists every field as required, sets
+  `additionalProperties:false`, and sorts fields by `order`; unlisted fields
+  follow in the order they were added. The model writes fields in that order.
+- `show` lists the fields the reader sees, joined with `join` (default a blank
+  line); with no `show`, every string field shows. Other fields stay out of the
+  message text and are kept in `extra.structured`. Live streaming shows at most
+  eight `show` fields; keep `show` in schema order so the stream matches.
+- The editor keeps them as `jsonSchema` on the preset and on each section and
+  writes only the portable copies; edit them under Presets, Schema tab.
+- Only send and swipe replies use the schema. Continue, impersonate and quiet
+  passes write plain text. The engine moves the schema to each connection's
+  own JSON output (chat completions, Responses and subscription GPT,
+  Anthropic, Google). A connection with no schema output gets no schema and
+  its plain reply shows as is. A reply wrapped in a code fence still decodes.
+
 ### Generation settings
 
 | Portable value | Studio sampler |

@@ -10,13 +10,14 @@
 import type {
   Character, Chat, Message, Persona, Preset, Lorebook, LoreEntry, RegexScript,
   Swipe, ID, ModelInfo, ModelPricing, PromptSection, DataBankFile, PromptFormatSequences, SummaryPart,
+  SectionJsonSchema,
 } from './types'
 import { uid } from './tokens'
 import { saves } from './save-queue'
 import { defaultSamplers, DEFAULT_COMPACT_HISTORY, EMPTY_PROMPT_FORMAT, GENERATION_TYPES, normalizeCache } from './seed'
 import { DEFAULT_AVATAR, storedMediaUrl } from './utils'
 import { saveFile } from './export'
-import { extractCharaFromPng, EXTRA_NUM_KEYS, EXTRA_BOOL_KEYS } from './import-shapes'
+import { extractCharaFromPng, EXTRA_NUM_KEYS, EXTRA_BOOL_KEYS, isRecord, presetJsonSchemaOf } from './import-shapes'
 
 // frame URL is /app/<user>/<app>/ (cookieless sandboxed origin)
 export const APP_ID = decodeURIComponent(location.pathname.split('/').filter(Boolean)[2] ?? 'roleplay')
@@ -1149,8 +1150,10 @@ export function presetToEngine(p: Preset): EnginePreset {
       content: s.content,
       injection_trigger: s.injectionTriggers,
       ...(s.position === 'in-chat' ? { injection_position: 'absolute' as const, injection_depth: s.depth } : {}),
+      ...(s.jsonSchema ? { json_schema: s.jsonSchema } : {}),
     }
     if (s.position !== 'in-chat') { delete prompt.injection_position; delete prompt.injection_depth }
+    if (!s.jsonSchema) delete prompt.json_schema
     return prompt
   })
   for (const original of originalPrompts ?? []) {
@@ -1161,16 +1164,19 @@ export function presetToEngine(p: Preset): EnginePreset {
     ?? originalOrders?.find((o) => o.order?.length)
   const orderId = activeOrder?.character_id ?? 100000
   const order = sections.map((s) => ({ ...activeOrder?.order?.find((entry) => entry.identifier === s.id), identifier: s.id, enabled: s.enabled }))
-  const { engineExtras, ...studio } = p
+  // the schema's one stored copy is the portable one the engine reads
+  const { engineExtras, jsonSchema, ...rest } = p
+  const studio = { ...rest, sections: rest.sections.map(({ jsonSchema: _s, ...section }) => section) }
   // Forwarded sampler fields belong to the editor; opaque source metadata
   // must not restore a parameter the user removed.
   const extraSamplerKeys = new Set([...EXTRA_NUM_KEYS, ...EXTRA_BOOL_KEYS, 'negative_prompt'])
-  const extras = Object.fromEntries(Object.entries(engineExtras ?? {}).filter(([key]) => !extraSamplerKeys.has(key)))
+  const extras = Object.fromEntries(Object.entries(engineExtras ?? {}).filter(([key]) => !extraSamplerKeys.has(key) && key !== 'json_schema'))
   const S = p.samplers
   const num = (v: { value: number; enabled: boolean } | undefined) => (v && v.enabled && Number.isFinite(v.value) ? v.value : undefined)
   const out: EnginePreset = {
     ...extras,
     name: p.name,
+    ...(jsonSchema ? { json_schema: jsonSchema } : {}),
     prompts,
     prompt_order: activeOrder
       ? (originalOrders ?? []).map((entry) => entry === activeOrder ? { ...entry, character_id: orderId, order } : entry)
@@ -1211,7 +1217,7 @@ export function presetToEngine(p: Preset): EnginePreset {
 
 export function enginePresetToUI(ep: EnginePreset, id: string): Preset {
   const bag = ep.studio as Partial<Preset> | undefined
-  const owned = new Set(['id', 'name', 'studio', 'utilityPrompts', 'temperature', 'top_p', 'top_k', 'min_p', 'repetition_penalty', 'rep_pen', 'frequency_penalty', 'presence_penalty', 'openai_max_tokens', 'openai_max_context', 'seed', 'stop', 'reasoning', 'reasoningTags', 'thinkingBudget'])
+  const owned = new Set(['id', 'name', 'studio', 'json_schema', 'utilityPrompts', 'temperature', 'top_p', 'top_k', 'min_p', 'repetition_penalty', 'rep_pen', 'frequency_penalty', 'presence_penalty', 'openai_max_tokens', 'openai_max_context', 'seed', 'stop', 'reasoning', 'reasoningTags', 'thinkingBudget'])
   const engineExtras = Object.fromEntries(Object.entries(ep).filter(([key]) => !owned.has(key)))
   const ordered = (() => {
     const byId = new Map((ep.prompts ?? []).map((p) => [p.identifier, p]))
@@ -1249,6 +1255,9 @@ export function enginePresetToUI(ep: EnginePreset, id: string): Preset {
         forbidOverrides: bagSection?.forbidOverrides ?? false,
         groupId: bagSection?.groupId ?? null,
         condition: bagSection?.condition ?? null,
+        jsonSchema: isRecord(p?.json_schema) && isRecord(p.json_schema.properties)
+          ? { properties: p.json_schema.properties as SectionJsonSchema['properties'] }
+          : undefined,
       }
     })
   })()
@@ -1289,6 +1298,7 @@ export function enginePresetToUI(ep: EnginePreset, id: string): Preset {
   return {
     ...bag,
     engineExtras,
+    jsonSchema: presetJsonSchemaOf(ep.json_schema),
     id,
     name: ep.name ?? id,
     // The stored editor flag controls whether this preset can be edited.

@@ -434,7 +434,9 @@ data/
 │                       (their text joined; edit it alone = one part),
 ├─ groups/<id>.json     { memberIds, mode, mutedIds }
 ├─ presets/<id>.json    portable shape (prompts[] + prompt_order[]) + `studio` bag
-│                       (library, variables, samplers, utility prompts)
+│                       (library, variables, samplers, utility prompts);
+│                       optional `json_schema` asks for a structured reply
+│                       (see data/_EDITING.md, plugins/engine/src/structured.js)
 ├─ lorebooks/<id>.json  world-info books (entries[], settings, vectorized)
 ├─ regex/<id>.json      regex scripts (find/replace/placements/flags)
 ├─ databank/<id>.json   { name, scope, enabled, size, chunks: [{i, text}] }
