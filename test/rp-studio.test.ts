@@ -605,6 +605,24 @@ describe("rp studio engine: chats + swipes", () => {
     expect(last.swipes).toEqual([body.text]);
   });
 
+  it("a swipe that lands after another swipe on the same message keeps both", async () => {
+    const m = mockHost();
+    const created = await drive(engineUrl, { method: "POST", path: "/chats", body: { characterId: "aria" } }, m);
+    const id = (created.json.meta as { id: string }).id;
+    const sent = await drive(engineUrl, { method: "POST", path: `/chats/${id}/send`, body: { text: "hello" } }, m);
+    const reply = sent.json.reply as { id: string; text: string };
+    // both swipes were started while the message still had one
+    const stale = { dir: 1, expectedSwipes: 1, expectedText: reply.text };
+    const first = await drive(engineUrl, { method: "POST", path: `/chats/${id}/swipe`, body: { ...stale, targetMessageId: reply.id } }, m);
+    expect(first.status).toBe(200);
+    const second = await drive(engineUrl, { method: "POST", path: `/chats/${id}/swipe`, body: { ...stale, targetMessageId: reply.id } }, m);
+    expect(second.status).toBe(200);
+    expect(second.json.count).toBe(3);
+    // without the message id there is no telling it is the same message
+    const unknown = await drive(engineUrl, { method: "POST", path: `/chats/${id}/swipe`, body: stale }, m);
+    expect(unknown.status).toBe(409);
+  });
+
   it("reply requests are tool-accepting (wantsTools marker); trace persists", async () => {
     const m1 = mockHost();
     await drive(engineUrl, { method: "POST", path: "/chats", body: { characterId: "aria" } }, m1);
@@ -4623,6 +4641,24 @@ describe("structured replies", () => {
     const bare = activeSchema({ json_schema: { type: "object", properties: { a: { type: "string" }, n: { type: "number" } } } }, [])!;
     expect(bare.show).toEqual(["a"]);
     expect(activeSchema({ prompts: [] }, [])).toBeNull();
+  });
+
+  it("{{picked}} gives the options the last user message picks by number", async () => {
+    const { pickedChoices } = (await import(new URL("../plugins/engine/src/variables.js", import.meta.url).href)) as { pickedChoices: (m: unknown[]) => string };
+    const reply = { role: "char", text: "Story.\n\n<choices>\n1. `[Ari]: Go to the shed.`\n2. `[Levi]: Stay in.`\n3. Grant: tells her to go downstairs\n</choices>" };
+    expect(pickedChoices([reply, { role: "user", text: "2" }])).toBe("2. [Levi]: Stay in.");
+    expect(pickedChoices([reply, { role: "user", text: "3 and then 1, slowly" }])).toBe("3. Grant: tells her to go downstairs\n1. [Ari]: Go to the shed.");
+    // counts and amounts are not picks
+    expect(pickedChoices([reply, { role: "user", text: "Cut 2 more weeks, then 3 days later, $1" }])).toBe("");
+    expect(pickedChoices([{ role: "char", text: "No choices here." }, { role: "user", text: "2" }])).toBe("");
+    // a swipe redoes the reply after the user turn: picks come from the one before it
+    expect(pickedChoices([reply, { role: "user", text: "1" }, { role: "char", text: "<choices>\n1. other\n</choices>" }])).toBe("1. [Ari]: Go to the shed.");
+  });
+
+  it("drops control characters a provider let into the fields", async () => {
+    const { renderStructured } = (await import(structuredUrl)) as Structured;
+    const out = renderStructured(JSON.stringify({ think: "a\u0000b", reply: "1. `[\u0000Jordan]: go`\n\tok" }), { show: ["reply"], join: "\n\n" });
+    expect(out).toEqual({ text: "1. `[Jordan]: go`\n\tok", fields: { think: "ab" } });
   });
 
   it("shows the chosen fields, keeps the rest, and repairs byte pieces", async () => {

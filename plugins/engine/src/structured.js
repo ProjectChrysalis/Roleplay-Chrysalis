@@ -173,9 +173,11 @@ export function renderStructured(text, spec) {
   const show = spec && Array.isArray(spec.show) ? spec.show : [];
   const join = spec && typeof spec.join === "string" ? spec.join : "\n\n";
   const asText = (v) => (typeof v === "string" ? v : typeof v === "number" || typeof v === "boolean" ? String(v) : "");
-  const parts = show.map((k) => fixBytePieces(asText(obj[k])).trim()).filter(Boolean);
+  // some providers let control characters (even NUL) through inside JSON strings
+  const clean = (s) => fixBytePieces(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
+  const parts = show.map((k) => clean(asText(obj[k])).trim()).filter(Boolean);
   const hidden = {};
-  for (const [k, v] of Object.entries(obj)) if (!show.includes(k)) hidden[k] = typeof v === "string" ? fixBytePieces(v) : v;
+  for (const [k, v] of Object.entries(obj)) if (!show.includes(k)) hidden[k] = typeof v === "string" ? clean(v) : v;
   if (!parts.length) return { text: fixBytePieces(text), fields: Object.keys(hidden).length ? hidden : null };
   return { text: parts.join(join), fields: Object.keys(hidden).length ? hidden : null };
 }

@@ -264,7 +264,10 @@ export function swipeRoute(c) {
     // generate a fresh swipe (two-phase) from history WITHOUT this message
     const reply = host.llm.results.reply;
     const guard = body();
-    if (reply && ((guard.expectedSwipes != null && (msg.swipes || [msg.text]).length !== guard.expectedSwipes) ||
+    // another generation added a swipe to this same message while this one ran: keep both
+    const grew = guard.targetMessageId != null && msg.id === guard.targetMessageId &&
+      guard.expectedSwipes != null && (msg.swipes || [msg.text]).length > guard.expectedSwipes;
+    if (reply && !grew && ((guard.expectedSwipes != null && (msg.swipes || [msg.text]).length !== guard.expectedSwipes) ||
         (guard.expectedText != null && msg.text !== guard.expectedText))) return err(409, "target message changed");
     const before = chat.msgs.slice(0, idx);
     const speaker = members.find((m) => m.id === msg.charId) || members[0] || null;

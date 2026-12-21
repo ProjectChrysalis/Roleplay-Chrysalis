@@ -39,6 +39,8 @@ export function humanIdle(ms) {
  *   group/groupNotMuted — member name lists; model; lastMessageId; genType;
  *     maxContext/maxResponse — the preset's token limits
  *   lastMessage/lastUserMessage/lastCharMessage/idleText — chat context
+ *   picked — the options the last user message picks from the <choices>
+ *     block ending the reply before it, one "N. text" line each
  *   summary — the running chat summary
  *   words — summarize-prompt budget ({{words}}/{{limit}})
  *
@@ -295,6 +297,7 @@ const MACROS = Object.assign(Object.create(null), {
   lastmessage: (a, mc) => mc.lastMessage || "",
   lastusermessage: (a, mc) => mc.lastUserMessage || "",
   lastcharmessage: (a, mc) => mc.lastCharMessage || "",
+  picked: (a, mc) => mc.picked || "",
   lastmessageid: (a, mc) => (mc.lastMessageId != null ? String(mc.lastMessageId) : ""),
   summary: (a, mc) => mc.summary || "",
   words: (a, mc) => (mc.words != null ? String(mc.words) : undefined),

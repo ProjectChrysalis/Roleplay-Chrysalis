@@ -16,7 +16,7 @@ function macroEscapedContext(mc) {
   if (!mc || typeof mc !== "object") return mc;
   const esc = (v) => (typeof v === "string" ? escapeRegexLiteral(v) : v);
   const out = { ...mc };
-  for (const k of ["userName", "charName", "personaText", "chatId", "lastMessage", "lastUserMessage", "lastCharMessage", "idleText", "summary", "group", "groupNotMuted", "model", "input"]) out[k] = esc(out[k]);
+  for (const k of ["userName", "charName", "personaText", "chatId", "lastMessage", "lastUserMessage", "lastCharMessage", "picked", "idleText", "summary", "group", "groupNotMuted", "model", "input"]) out[k] = esc(out[k]);
   if (out.card && typeof out.card === "object") {
     out.card = { ...out.card };
     for (const k of Object.keys(out.card)) out.card[k] = esc(out.card[k]);

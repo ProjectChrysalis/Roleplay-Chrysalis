@@ -2392,7 +2392,7 @@ async function runGeneration(
     const content = target?.swipes[target.activeSwipe]?.content ?? ''
     const prefix = op === 'continue' ? content + (content && !/\s$/.test(content) ? ' ' : '') : ''
     set(() => ({ streaming: { chatId, messageId: inPlaceId, presetName, model: String(body.model ?? get().model ?? ''), operation: op, prefix, full: prefix, shown: prefix.length, startedAt: Date.now() } }))
-    return runStream(set, get, chatId, op, { ...body, expectedSwipes: target?.swipes.length, expectedText: content }, ctrl, chat, bookIds)
+    return runStream(set, get, chatId, op, { ...body, expectedSwipes: target?.swipes.length, expectedText: content, ...(op === 'swipe' ? { targetMessageId: inPlaceId } : {}) }, ctrl, chat, bookIds)
   }
   const pendingId = `pending-${uid('reply')}`
   const stageUser = opts?.userText?.trim()
