@@ -90,7 +90,7 @@ const NAMES_BEHAVIOR_REVERSE: Record<number, Preset['namesBehavior']> = {
   '-1': 'none', 0: 'default', 1: 'completion', 2: 'content',
 }
 /** post-processing values; the `_tools` variants collapse onto the base mode. */
-const POST_MODES: Record<string, Preset['promptPostProcessing']['mode']> = {
+export const POST_MODES: Record<string, Preset['promptPostProcessing']['mode']> = {
   '': 'none',
   claude: 'merge', // legacy alias, migrated to merge
   merge: 'merge', merge_tools: 'merge',

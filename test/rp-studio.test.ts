@@ -1434,6 +1434,31 @@ describe("rp studio engine: names behavior + prompt post-processing", () => {
     expect(req2.messages[0]!.role).toBe("user");
   }, 30_000);
 
+  it("a stored portable preset without a studio bag keeps its merge setting", async () => {
+    const stored = (custom_prompt_post_processing?: string) => fs.writeFileSync(path.join(root, "presets", "t1.json"), JSON.stringify({
+      id: "t1", name: "T1", ...(custom_prompt_post_processing ? { custom_prompt_post_processing } : {}),
+      prompts: [
+        { identifier: "one", role: "system", content: "first block" },
+        { identifier: "two", role: "system", content: "second block" },
+        { identifier: "chatHistory", marker: true },
+        { identifier: "tail", role: "user", content: "closing note" },
+      ],
+      prompt_order: [{ character_id: 100001, order: ["one", "two", "chatHistory", "tail"].map((identifier) => ({ identifier, enabled: true })) }],
+    }));
+    stored("merge");
+    const m = mockHost();
+    const id = await newChatWithPreset(m);
+    await drive(engineUrl, { method: "POST", path: `/chats/${id}/send`, body: { text: "one" } }, m);
+    const sent = (m.requests[0]!.req as { messages: { role: string; content: string }[] }).messages;
+    expect(sent[0]!.content).toContain("first block\n\nsecond block");
+    expect(sent.at(-1)!.content).toBe("one\n\nclosing note");
+
+    stored();
+    const m2 = mockHost();
+    await drive(engineUrl, { method: "POST", path: `/chats/${id}/swipe`, body: {} }, m2);
+    expect((m2.requests[0]!.req as { messages: { content: string }[] }).messages.at(-1)!.content).toBe("closing note");
+  }, 30_000);
+
   it("squash merges only consecutive system entries, never turns", async () => {
     // custom sections ride the classic prompts/prompt_order wire shape; the
     // studio bag carries the shaping switches (exactly what the client saves)

@@ -40,6 +40,16 @@ function orderedPrompts(preset) {
   return MARKER_ORDER_FALLBACK.map((id) => ({ p: { identifier: id, marker: true, role: "system" }, enabled: true }));
 }
 
+/** A preset stored as its portable file has no studio bag; its merge setting
+ *  is then the file's own `custom_prompt_post_processing`. */
+const PORTABLE_POST_MODES = { claude: "merge", merge: "merge", merge_tools: "merge", semi: "semi", semi_tools: "semi", strict: "strict", strict_tools: "strict", single: "single" };
+function postProcessingOf(preset) {
+  if (!preset) return null;
+  if (preset.studio && preset.studio.promptPostProcessing) return preset.studio.promptPostProcessing;
+  const mode = Object.hasOwn(PORTABLE_POST_MODES, preset.custom_prompt_post_processing) ? PORTABLE_POST_MODES[preset.custom_prompt_post_processing] : null;
+  return mode ? { enabled: true, mode } : null;
+}
+
 /** The chat's persona as it is NOW (see chatPersonaId). Its current name is {{user}} for every new turn, so renaming or
  *  editing a persona reaches every chat that uses it; past user messages keep
  *  the name they were sent under. meta.userName only covers a chat whose
@@ -526,7 +536,7 @@ export function assemble(fsx, meta, msgs, speaker, pendingUserText, opts) {
   // same-role entries, semi also forces mid-prompt system entries to user,
   // strict adds a leading user turn after the system block, single folds
   // everything into one user message. No model, no rewrite — structure only.
-  const pp = preset && preset.studio && preset.studio.promptPostProcessing;
+  const pp = postProcessingOf(preset);
   if (pp && pp.enabled === true && pp.mode && pp.mode !== "none") {
     let list = messages.slice();
     if (pp.mode === "single") {

@@ -17,7 +17,7 @@ import { saves } from './save-queue'
 import { defaultSamplers, DEFAULT_COMPACT_HISTORY, EMPTY_PROMPT_FORMAT, GENERATION_TYPES, normalizeCache } from './seed'
 import { DEFAULT_AVATAR, storedMediaUrl } from './utils'
 import { saveFile } from './export'
-import { extractCharaFromPng, EXTRA_NUM_KEYS, EXTRA_BOOL_KEYS, isRecord, presetJsonSchemaOf } from './import-shapes'
+import { extractCharaFromPng, EXTRA_NUM_KEYS, EXTRA_BOOL_KEYS, isRecord, POST_MODES, presetJsonSchemaOf } from './import-shapes'
 
 // frame URL is /app/<user>/<app>/ (cookieless sandboxed origin)
 export const APP_ID = decodeURIComponent(location.pathname.split('/').filter(Boolean)[2] ?? 'roleplay')
@@ -1319,7 +1319,11 @@ export function enginePresetToUI(ep: EnginePreset, id: string): Preset {
     continuePrefill: bag?.continuePrefill ?? true,
     squashSystemMessages: bag?.squashSystemMessages ?? false,
     compactHistory: { ...DEFAULT_COMPACT_HISTORY, ...bag?.compactHistory },
-    promptPostProcessing: bag?.promptPostProcessing ?? { enabled: false, mode: 'none' },
+    // a portable file stored as it is keeps its merge setting at the top level
+    promptPostProcessing: bag?.promptPostProcessing ?? (() => {
+      const mode = POST_MODES[String((ep as Record<string, unknown>).custom_prompt_post_processing ?? '')] ?? 'none'
+      return { enabled: mode !== 'none', mode }
+    })(),
     promptFormat: bag?.promptFormat ?? { use: 'connection', custom: { ...EMPTY_PROMPT_FORMAT } },
     // extended sampler sweep: the editor bag wins; presets that arrived by
     // the server import path carry it only at the top level, so harvest there
